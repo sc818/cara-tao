@@ -553,16 +553,23 @@ function diaryPayload(record, day){
  }};
 }
 
+const CARA_DAILY_ENDPOINT="https://script.google.com/macros/s/AKfycbyHguQWdWWyZ6LJYCeKpyg_84QGNPRZ9e33b_3lvI4AS4-bWUia7ZmaGUqWaDgGftc4/exec";
+function caraPrivateWriter(){
+ try{const x=JSON.parse(localStorage.getItem('cara-tao-private-cloud-config-v1')||'null');if(x?.endpoint===CARA_DAILY_ENDPOINT&&typeof x.key==='string'&&/^[a-f0-9]{64}$/i.test(x.key))return x;}catch{}
+ return null;
+}
 async function diaryRequest(action,pending){
- const request={action:'mobile-diary-'+action,key:MOBILE_DIARY_KEY};
+ const privateWriter=caraPrivateWriter();
+ const endpoint=privateWriter?.endpoint||DIARY_ENDPOINT;
+ const request={action:'mobile-diary-'+action,key:privateWriter?.key||MOBILE_DIARY_KEY};
  const controller=new AbortController();
  const timer=setTimeout(()=>controller.abort(),30000);
  let response, result;
  try{
-  response=await fetch(DIARY_ENDPOINT,{
+  response=await fetch(endpoint,{
    method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},credentials:'omit',
    redirect:'follow',cache:'no-store',signal:controller.signal,
-   body:JSON.stringify(action==='save'?{...request,payload:pending}:{...request,id:pending.id})
+   body:JSON.stringify(action==='save'?{...request,payload:pending}:{...request,id:pending.id,...(privateWriter?{date:pending.date}:{})})
   });
   if(response.ok)result=await response.json();
  }finally{clearTimeout(timer);}
