@@ -554,31 +554,40 @@ function diaryPayload(record, day){
 }
 
 const CARA_DAILY_ENDPOINT="https://script.google.com/macros/s/AKfycbyHguQWdWWyZ6LJYCeKpyg_84QGNPRZ9e33b_3lvI4AS4-bWUia7ZmaGUqWaDgGftc4/exec";
-function caraPrivateWriter(){
- try{const x=JSON.parse(localStorage.getItem('cara-tao-private-cloud-config-v1')||'null');if(x?.endpoint===CARA_DAILY_ENDPOINT&&typeof x.key==='string'&&/^[a-f0-9]{64}$/i.test(x.key))return x;}catch{}
- return null;
-}
-async function diaryRequest(action,pending){
- const privateWriter=caraPrivateWriter();
- const endpoint=privateWriter?.endpoint||DIARY_ENDPOINT;
- const request={action:'mobile-diary-'+action,key:privateWriter?.key||MOBILE_DIARY_KEY};
- const controller=new AbortController();
- const timer=setTimeout(()=>controller.abort(),30000);
- let response, result;
+// Existing client identifier; automatic routing, no per-device setup.
+const CARA_ROUTE_KEY='cara-tao-daily-route-v1';
+let caraDailyRoute=false;
+try{caraDailyRoute=localStorage.getItem(CARA_ROUTE_KEY)==='daily';}catch{}
+async function caraSend(endpoint,action,pending,isDaily){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
  try{
-  response=await fetch(endpoint,{
-   method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},credentials:'omit',
-   redirect:'follow',cache:'no-store',signal:controller.signal,
-   body:JSON.stringify(action==='save'?{...request,payload:pending}:{...request,id:pending.id,...(privateWriter?{date:pending.date}:{})})
-  });
-  if(response.ok)result=await response.json();
- }finally{clearTimeout(timer);}
- if(response.status===404||response.status===405||response.status===503)return {status:'local'};
- if(response.status===401||response.status===403)return {status:'denied'};
- if(!response.ok)throw Error();
- if(result?.status==='denied'||result?.code==='denied')return {status:'denied'};
- if(result?.id!==pending.id)throw Error();
+ const request={action:'mobile-diary-'+action,key:MOBILE_DIARY_KEY};
+ const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},credentials:'omit',redirect:'follow',cache:'no-store',signal:controller.signal,body:JSON.stringify(action==='save'?{...request,payload:pending}:{...request,id:pending.id,...(isDaily?{date:pending.date}:{})})});
+ if([401,403].includes(response.status))return {status:'denied'};
+ if([404,405,503].includes(response.status))return {status:'local'};
+ if(!response.ok)throw Error('request');
+ const result=await response.json();if(result?.status==='denied'||result?.code==='denied')return {status:'denied'};
+ if(result?.id!==pending.id)throw Error('receipt');
  return result;
+ }finally{clearTimeout(timer);}
+}
+let caraSelectedEndpoint=null;
+async function diaryRequest(action,pending){
+ if(action==='lookup'){
+  const result=await caraSend(CARA_DAILY_ENDPOINT,action,pending,true);
+  if(result.status==='denied'&&!caraDailyRoute){
+   // Keep the old site working until the updated server deployment is available.
+   // Never fall back after the new endpoint has accepted a request.
+   caraSelectedEndpoint=DIARY_ENDPOINT;return caraSend(DIARY_ENDPOINT,action,pending,false);
+  }
+  caraSelectedEndpoint=CARA_DAILY_ENDPOINT;
+  if(['missing','duplicate','saved','conflict'].includes(result.status)){
+   caraDailyRoute=true;try{localStorage.setItem(CARA_ROUTE_KEY,'daily');}catch{}
+  }
+  return result;
+ }
+ const endpoint=caraSelectedEndpoint||CARA_DAILY_ENDPOINT;
+ return caraSend(endpoint,action,pending,endpoint===CARA_DAILY_ENDPOINT);
 }
 
 async function prepareSync(){
